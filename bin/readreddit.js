@@ -1,32 +1,43 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
-import { parseThreadUrl } from '../src/url.js';
+import { parseCliArgs, USAGE } from '../src/main/cli.js';
 
-const USAGE = `Usage: readreddit [--comments-level <number>] <reddit-post-url>
+// The same directory as app.getPath('userData') in Electron
+function getAppDir() {
+  const { APPDATA, XDG_CONFIG_HOME } = process.env;
+  const home = homedir();
+  const appData = {
+    darwin: path.join(home, 'Library', 'Application Support'),
+    win32: APPDATA || path.join(home, 'AppData', 'Roaming'),
+  };
+  return path.join(
+    appData[process.platform] ??
+      (XDG_CONFIG_HOME || path.join(home, '.config')),
+    'readreddit',
+  );
+}
 
-  --comments-level  How many times in a row to load more comments (default: 0)`;
-
-async function runElectron(profile, commentsLevel, url) {
+async function runElectron(profileDir, options) {
   const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
-  const headlessFlags =
-    process.platform === 'linux'
-      ? ['--ozone-platform=headless', '--ozone-override-screen-size=1440,1000']
-      : [];
+  const isHeadless =
+    process.platform === 'linux' && !options.login && !options.showBrowser;
+  const headlessFlags = isHeadless
+    ? ['--ozone-platform=headless', '--ozone-override-screen-size=1440,1000']
+    : [];
   const child = spawn(
     process.execPath,
     [
       fileURLToPath(import.meta.resolve('electron/cli.js')),
       ...headlessFlags,
-      `--user-data-dir=${profile}`,
+      `--user-data-dir=${profileDir}`,
       path.resolve(import.meta.dirname, '..'),
-      commentsLevel,
-      url,
+      JSON.stringify(options),
     ],
     // stdout is reserved for the resulting JSON
     { env, stdio: ['ignore', 2, 2], windowsHide: true },
@@ -47,34 +58,35 @@ async function runElectron(profile, commentsLevel, url) {
 }
 
 async function main() {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    options: {
-      'comments-level': { default: '0', type: 'string' },
-      'help': { short: 'h', type: 'boolean' },
-    },
-  });
-  if (values.help) {
+  const { help, profile, ...options } = parseCliArgs(process.argv.slice(2));
+  if (help) {
     console.info(USAGE);
     return;
   }
-  if (positionals.length !== 1) {
-    throw new Error(USAGE);
-  }
-  const commentsLevel = values['comments-level'];
-  if (!/^\d+$/.test(commentsLevel)) {
-    throw new Error('--comments-level must be a non-negative integer');
+  const savedDir = profile && path.join(getAppDir(), 'profiles', profile);
+  if (options.login) {
+    // The profile gives access to the account
+    await mkdir(savedDir, { mode: 0o700, recursive: true });
+  } else if (savedDir && !existsSync(savedDir)) {
+    throw new Error(
+      `Profile "${profile}" does not exist, create it with: login --profile ${profile}`,
+    );
   }
 
-  const { url } = parseThreadUrl(positionals[0]);
-  const profile = await mkdtemp(path.join(tmpdir(), 'readreddit-'));
+  const tempRoot = path.join(tmpdir(), 'readreddit', 'profiles');
+  await mkdir(tempRoot, { recursive: true });
+  const tempDir = await mkdtemp(path.join(tempRoot, 'temp-'));
+  const output = path.join(tempDir, 'output.json');
   try {
-    process.exitCode = await runElectron(profile, commentsLevel, url);
-    if (process.exitCode === 0) {
-      process.stdout.write(await readFile(path.join(profile, 'thread.json')));
+    process.exitCode = await runElectron(savedDir ?? tempDir, {
+      ...options,
+      output,
+    });
+    if (process.exitCode === 0 && !options.login) {
+      process.stdout.write(await readFile(output));
     }
   } finally {
-    await rm(profile, { force: true, maxRetries: 3, recursive: true });
+    await rm(tempDir, { force: true, maxRetries: 3, recursive: true });
   }
 }
 

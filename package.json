@@ -1,10 +1,10 @@
 {
   "name": "readreddit",
   "version": "1.0.0",
-  "description": "Read a public Reddit thread as JSON using Electron's Chromium.",
+  "description": "Read Reddit threads, subreddits, and search results as JSON using Electron's Chromium.",
   "repository": "megahertz/readreddit",
   "type": "module",
-  "main": "src/main.js",
+  "main": "src/main/main.js",
   "bin": {
     "readreddit": "bin/readreddit.js"
   },

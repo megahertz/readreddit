@@ -10,7 +10,7 @@ export default defineConfig({
     configs.perfectionist,
     {
       ...configs.browser,
-      files: ['src/expand.js', 'src/page.js'],
+      files: ['src/renderer/**'],
       rules: {
         'unicorn/prefer-dom-node-text-content': 'off',
       },

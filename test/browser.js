@@ -1,7 +1,8 @@
 import { app, session } from 'electron';
 import assert from 'node:assert/strict';
-import { readThread } from '../src/reader.js';
-import { parseThreadUrl } from '../src/url.js';
+import { configureSession } from '../src/main/browser.js';
+import { readPosts, readThread } from '../src/main/reader.js';
+import { buildListUrl, parsePostUrl } from '../src/main/url.js';
 
 app.name = 'readreddit';
 app.disableHardwareAcceleration();
@@ -37,18 +38,22 @@ const TREE = `<shreddit-comment-tree post-id="t3_abc">
 async function main() {
   await app.whenReady();
   const browserSession = session.fromPartition('fixture');
+  configureSession(browserSession);
   let requestAgent;
   let reply;
   browserSession.protocol.handle('https', (request) => {
     requestAgent = request.headers.get('user-agent');
     return reply(request);
   });
-  function read(commentsLevel = 10, maxPause = 0) {
-    return readThread(
-      parseThreadUrl('https://www.reddit.com/comments/abc/'),
-      commentsLevel,
-      { browserSession, pauseMs: { max: maxPause, min: maxPause } },
-    );
+  function read(
+    commentsLevel = 10,
+    maxPause = 0,
+    url = 'https://www.reddit.com/comments/abc/',
+  ) {
+    return readThread(parsePostUrl(url), commentsLevel, {
+      browserSession,
+      pauseMs: { max: maxPause, min: maxPause },
+    });
   }
   reply = () => html(page(2, TREE));
   const thread = await read();
@@ -231,6 +236,91 @@ async function main() {
   }
   reply = () => html('<main>You have been blocked by network security.</main>');
   await assert.rejects(() => read(), /restricted access/);
+
+  const branchTree = `<shreddit-comment-tree post-id="t3_abc">
+    <shreddit-comment thingid="t1_one"><div slot="comment">One
+      <img src="https://preview.redd.it/pic1.png?width=640"></div>
+      <faceplate-partial loading="action" src="/svc/shreddit/more-comments/one"><button>4 more replies</button></faceplate-partial>
+    </shreddit-comment>
+    <shreddit-comment thingid="t1_two"><div slot="comment">Two</div>
+      <faceplate-partial loading="action" src="/svc/shreddit/more-comments/two"><button>5 more replies</button></faceplate-partial>
+    </shreddit-comment></shreddit-comment-tree>
+    <script>
+      customElements.define('faceplate-partial', class extends HTMLElement {});
+      for (const button of document.querySelectorAll('button')) button.onclick = () => {
+        button.parentNode.outerHTML = '<shreddit-comment thingid="t1_reply"><div slot="comment">Reply</div></shreddit-comment>';
+      };
+    </script>`;
+  const branchPath = '/r/example/comments/abc/title/one/';
+  reply = (request) =>
+    new URL(request.url).pathname === branchPath
+      ? html(page(11, branchTree))
+      : new Response('', { headers: { location: branchPath }, status: 302 });
+  for (const path of [branchPath, '/r/example/s/Share1']) {
+    const branch = await read(1, 0, `https://www.reddit.com${path}`);
+    assert.deepEqual(
+      branch.comments.map((comment) => comment.id),
+      ['t1_one'],
+    );
+    assert.deepEqual(branch.comments[0].images, ['https://i.redd.it/pic1.png']);
+    assert.equal(branch.comments[0].subcomments[0].id, 't1_reply');
+  }
+  reply = () => html(page(11, branchTree));
+  await assert.rejects(
+    () => read(0, 0, 'https://www.reddit.com/comments/abc/comment/gone/'),
+    /Could not find the requested comment/,
+  );
+
+  const requested = [];
+  reply = (request) => {
+    const { pathname, search } = new URL(request.url);
+    requested.push(pathname + search);
+    return pathname.includes('/search/')
+      ? html(`<shreddit-app></shreddit-app><div data-testid="search-post-unit">
+          <a href="/r/example/comments/abc/title/?x=1"><span data-testid="post-title-text">Found</span></a>
+          <faceplate-timeago ts="2026-01-13T11:42:54.144000+0000"></faceplate-timeago>
+          <div data-testid="search-counter-row"><faceplate-number number="7"></faceplate-number><faceplate-number number="3"></faceplate-number></div>
+        </div>`)
+      : html(
+          `<shreddit-app></shreddit-app><shreddit-feed>${page(2, '')}<div id="partial-more-posts-1"></div></shreddit-feed>
+          <script>setTimeout(() => {
+            document.querySelector('#partial-more-posts-1').outerHTML =
+              '<shreddit-post id="t3_late" post-title="Late"></shreddit-post>';
+          }, 2500)</script>`,
+        );
+  };
+  const options = { browserSession };
+  const listUrl = buildListUrl({
+    sort: 'top',
+    subreddit: 'r/example',
+    time: 'week',
+  });
+  const list = await readPosts({ isSearch: false, url: listUrl }, options);
+  assert.deepEqual(
+    list.posts.map(({ commentCount, id, title }) => [id, title, commentCount]),
+    [
+      ['t3_abc', 'Example thread', 2],
+      ['t3_late', 'Late', null],
+    ],
+  );
+  const searchUrl = buildListUrl({ search: 'a & b', subreddit: 'example' });
+  const found = await readPosts({ isSearch: true, url: searchUrl }, options);
+  assert.deepEqual(found.posts, [
+    {
+      url: 'https://www.reddit.com/r/example/comments/abc/title/',
+      id: 't3_abc',
+      title: 'Found',
+      subreddit: 'example',
+      date: '2026-01-13T11:42:54.144Z',
+      votes: 7,
+      commentCount: 3,
+    },
+  ]);
+  assert.deepEqual(requested, [
+    '/r/example/top/?t=week',
+    '/r/example/search/?q=a+%26+b&type=posts',
+  ]);
+
   console.info('browser assertions passed');
 }
 

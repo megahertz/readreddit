@@ -1,10 +1,9 @@
 // Serialized into the page: must not reference anything from the module scope
 export async function expandComments(
   root,
-  postId,
   reportedCount,
   settings,
-  { getText, parseDate, parseNumber, sleep },
+  { getImages, getText, parseDate, parseNumber, sleep },
 ) {
   const LAZY_SELECTOR =
     'faceplate-partial[loading="lazy"][src*="post-detail-modules"], faceplate-partial[loading="lazy"][src*="more-comments"]';
@@ -30,8 +29,24 @@ export async function expandComments(
     return sleep(min + Math.random() * (max - min));
   }
 
+  // A comment page also displays unrelated branches below the requested one
+  function getBranch() {
+    return (
+      settings.commentId &&
+      root.querySelector(
+        `shreddit-comment[thingid="${CSS.escape(settings.commentId)}"]`,
+      )
+    );
+  }
+
+  function findInScope(selector) {
+    const branch = getBranch();
+    const elements = [...(branch || root).querySelectorAll(selector)];
+    return branch?.matches(selector) ? [branch, ...elements] : elements;
+  }
+
   function getComments() {
-    return [...root.querySelectorAll('shreddit-comment')];
+    return findInScope('shreddit-comment');
   }
 
   function getId(element) {
@@ -41,7 +56,7 @@ export async function expandComments(
   function isForeign(comment) {
     return (
       comment?.hasAttribute('postid') &&
-      comment.getAttribute('postid') !== postId
+      comment.getAttribute('postid') !== settings.postId
     );
   }
 
@@ -57,11 +72,11 @@ export async function expandComments(
       );
     }
 
-    const content = getText(
-      findOwn(
-        '[slot="comment"], [id$="-comment-rtjson-content"], .comment-main-grid .md',
-      ),
+    const body = findOwn(
+      '[slot="comment"], [id$="-comment-rtjson-content"], .comment-main-grid .md',
     );
+    const content = getText(body);
+    const images = body ? getImages([body]) : [];
     records.set(id, {
       id,
       parentId:
@@ -70,6 +85,7 @@ export async function expandComments(
         records.get(id)?.parentId,
       author: element.getAttribute('author'),
       content,
+      images,
       date: parseDate(
         element.getAttribute('created') || findOwn('time[datetime]')?.dateTime,
       ),
@@ -77,7 +93,7 @@ export async function expandComments(
         ? null
         : parseNumber(element.getAttribute('score')),
     });
-    if (content) {
+    if (content || images.length > 0) {
       collected.add(element);
     }
   }
@@ -150,11 +166,11 @@ export async function expandComments(
   }
 
   function findControls() {
-    const shadowRoots = [...root.querySelectorAll(SHADOW_HOSTS_SELECTOR)]
+    const shadowRoots = findInScope(SHADOW_HOSTS_SELECTOR)
       .map((host) => host.shadowRoot)
       .filter(Boolean);
     const controls = [];
-    for (const area of [root, ...shadowRoots]) {
+    for (const area of [getBranch() || root, ...shadowRoots]) {
       for (const element of area.querySelectorAll(CONTROLS_SELECTOR)) {
         const comment =
           element.closest('shreddit-comment') ||
