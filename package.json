@@ -1,0 +1,33 @@
+{
+  "name": "readreddit",
+  "version": "1.0.0",
+  "description": "Read a public Reddit thread as JSON using Electron's Chromium.",
+  "repository": "megahertz/readreddit",
+  "type": "module",
+  "main": "src/main.js",
+  "bin": {
+    "readreddit": "bin/readreddit.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skill.js",
+    "SKILL.md"
+  ],
+  "scripts": {
+    "format": "oxfmt && oxlint --fix",
+    "lint": "oxfmt --check && oxlint",
+    "test": "node --test test/reader.test.js"
+  },
+  "dependencies": {
+    "electron": "45.7.0"
+  },
+  "devDependencies": {
+    "@megahertz/oxconfig": "^1.0.5",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
