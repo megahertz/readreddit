@@ -208,13 +208,24 @@ function configureSession(browserSession) {
   browserSession.setPermissionCheckHandler(() => false);
 }
 
+function addNestedCounts(comment) {
+  const subcomments = comment.subcomments.map((reply) =>
+    addNestedCounts(reply),
+  );
+  let { unloadedCommentCount } = comment;
+  for (const reply of subcomments) {
+    unloadedCommentCount += reply.unloadedCommentCount;
+  }
+  return { ...comment, unloadedCommentCount, subcomments };
+}
+
 function buildTree(nodes) {
   const comments = [];
   for (const { comment, parentId } of nodes.values()) {
     const siblings = nodes.get(parentId)?.comment.subcomments ?? comments;
     siblings.push(comment);
   }
-  return comments;
+  return comments.map((comment) => addNestedCounts(comment));
 }
 
 function cancelDownload(event) {
@@ -262,6 +273,11 @@ export async function readThread(
       post ??= metadata;
       isRateLimited = isStopped;
 
+      const referrer = nodes.get(page.parentId)?.comment;
+      if (referrer && records.length > 0) {
+        referrer.unloadedCommentCount -= page.hiddenCount;
+      }
+
       for (const { parentId: ownParentId, ...comment } of records) {
         const isContinued =
           comment.id === page.commentId && comment.id !== page.parentId;
@@ -269,7 +285,12 @@ export async function readThread(
           ownParentId || (isContinued ? page.parentId : undefined);
         const existing = nodes.get(comment.id);
         if (existing) {
+          const { unloadedCommentCount } = existing.comment;
           existing.parentId ??= parentId;
+          existing.comment.unloadedCommentCount =
+            comment.id === page.parentId
+              ? comment.unloadedCommentCount
+              : Math.min(unloadedCommentCount, comment.unloadedCommentCount);
         } else {
           nodes.set(comment.id, {
             comment: { ...comment, subcomments: [] },

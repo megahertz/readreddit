@@ -11,10 +11,9 @@ browser window stays hidden.
 npx skills add megahertz/readreddit -g
 ```
 
-This works with Claude Code, Codex, Cursor, OpenCode, and
-[other agents](https://github.com/vercel-labs/skills/blob/main/docs/agents.md).
-Omit `-g` to install the skill only for the current project. Runtime
-dependencies and Electron are downloaded on first use.
+This works with Claude Code, Codex, Cursor, OpenCode, and other agents. Omit
+`-g` to install the skill only for the current project. Runtime dependencies and
+Electron are downloaded on first use.
 
 ## Command line
 
@@ -22,7 +21,7 @@ From the project directory, run the launcher with Node.js 22.12 or later and
 npm. Linux also requires Electron's system libraries.
 
 ```sh
-node skill.js 'https://www.reddit.com/r/googleplayconsole/comments/1qbp6k1/is_there_a_way_to_pause_google_payouts_to_myself/' > thread.json
+node skill.js 'https://www.reddit.com/comments/17913/' > thread.json
 ```
 
 The launcher checks the project's runtime dependencies and runs
@@ -36,7 +35,7 @@ in the project checkout.
 ```sh
 npm ci
 npm link
-readreddit 'https://www.reddit.com/r/googleplayconsole/comments/1qbp6k1/is_there_a_way_to_pause_google_payouts_to_myself/' > thread.json
+readreddit 'https://www.reddit.com/comments/17913/' > thread.json
 ```
 
 ## Options

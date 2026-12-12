@@ -77,7 +77,7 @@ async function main() {
       <shreddit-comment thingid="t1_root"><details><summary>Collapsed comment</summary>
         <div slot="comment">Root <a href="/comments/abc/comment/unrelated/">More replies</a></div>
         <faceplate-partial loading="action" src="/svc/shreddit/more-comments/example/t3_abc">
-          <button id="slow">1 more reply</button>
+          <button id="slow">12 more replies</button>
         </faceplate-partial>
       </details></shreddit-comment>
       <div style="height:3500px"></div>
@@ -105,6 +105,10 @@ async function main() {
         };
       }).observe(document.querySelector('#lazy div'));
     </script>`;
+  function getUnloadedCounts({ comments }) {
+    return comments.map((comment) => comment.unloadedCommentCount);
+  }
+
   const branches = [];
   reply = (request) => {
     const path = new URL(request.url).pathname;
@@ -136,6 +140,9 @@ async function main() {
     't1_deep',
   );
   assert.equal(expanded.loadedCommentCount, 5);
+
+  assert.deepEqual(getUnloadedCounts(expanded), [0, 0, 0]);
+  assert.deepEqual(getUnloadedCounts(await read(0)), [12]);
 
   const idsByLevel = [
     ['t1_root'],

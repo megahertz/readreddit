@@ -90,23 +90,34 @@ export async function expandComments(
     return controlLevels.get(element);
   }
 
-  function collectLink(element, label, comment) {
-    if (
+  function isContinuation(element, label) {
+    return (
       element.matches(
         '[slot="more-comments-permalink"], .more-comments-link',
       ) ||
       /continue (?:this|the) thread|more (?:comments|repl(?:y|ies))|view (?:more|all) replies/i.test(
         label,
       )
-    ) {
-      const level = getLevel(element);
-      if (!(links.get(element.href)?.level < level)) {
-        links.set(element.href, {
-          level,
-          parentId: getId(comment),
-          url: element.href,
-        });
-      }
+    );
+  }
+
+  // Reddit does not always display the number of hidden comments
+  function getHiddenCount(element, label) {
+    const number =
+      element.querySelector('faceplate-number')?.getAttribute('number') ||
+      label.match(/\d[\d,.]*/)?.[0].replaceAll(/\D/g, '');
+    return Number(number) || 1;
+  }
+
+  function collectLink({ comment, element, label }) {
+    const level = getLevel(element);
+    if (!(links.get(element.href)?.level < level)) {
+      links.set(element.href, {
+        hiddenCount: getHiddenCount(element, label),
+        level,
+        parentId: getId(comment),
+        url: element.href,
+      });
     }
   }
 
@@ -138,11 +149,11 @@ export async function expandComments(
     return false;
   }
 
-  function findAction() {
+  function findControls() {
     const shadowRoots = [...root.querySelectorAll(SHADOW_HOSTS_SELECTOR)]
       .map((host) => host.shadowRoot)
       .filter(Boolean);
-    let action;
+    const controls = [];
     for (const area of [root, ...shadowRoots]) {
       for (const element of area.querySelectorAll(CONTROLS_SELECTOR)) {
         const comment =
@@ -158,18 +169,46 @@ export async function expandComments(
           const label = (element.getAttribute('aria-label') || getText(element))
             .replaceAll(/\s+/g, ' ')
             .trim();
-          if (element.matches('a[href]:not([href^="#"])')) {
-            collectLink(element, label, comment);
-          } else {
-            const candidate = toAction(element, label);
-            if (candidate && isAllowed(candidate)) {
-              action ??= candidate;
-            }
+          const isLink = element.matches('a[href]:not([href^="#"])');
+          if (!isLink || isContinuation(element, label)) {
+            controls.push({ comment, element, isLink, label });
           }
         }
       }
     }
+    return controls;
+  }
+
+  function findAction() {
+    let action;
+    for (const control of findControls()) {
+      if (control.isLink) {
+        collectLink(control);
+      } else {
+        const candidate = toAction(control.element, control.label);
+        if (candidate && isAllowed(candidate)) {
+          action ??= candidate;
+        }
+      }
+    }
     return action;
+  }
+
+  function countHiddenReplies() {
+    const counts = new Map();
+    const counted = new Set();
+    for (const { comment, element, isLink, label } of findControls()) {
+      const kind = isLink ? 'link' : toAction(element, label)?.kind;
+      const loader = isLink
+        ? element.href
+        : (element.closest('faceplate-partial') ?? element);
+      if (comment && kind && kind !== 'open' && !counted.has(loader)) {
+        counted.add(loader);
+        const id = getId(comment);
+        counts.set(id, (counts.get(id) ?? 0) + getHiddenCount(element, label));
+      }
+    }
+    return counts;
   }
 
   async function runAction({ element, kind, label }) {
@@ -325,9 +364,13 @@ export async function expandComments(
       .filter((id) => records.has(id)),
   );
   const ids = domIds.size === records.size ? domIds : records.keys();
+  const hiddenReplies = countHiddenReplies();
   return {
     isRateLimited,
     links: [...links.values()],
-    records: [...ids].map((id) => records.get(id)),
+    records: [...ids].map((id) => ({
+      ...records.get(id),
+      unloadedCommentCount: hiddenReplies.get(id) ?? 0,
+    })),
   };
 }
